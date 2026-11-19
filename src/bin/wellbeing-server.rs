@@ -117,13 +117,14 @@ fn serve(
         }
     }
 
-    let mut next_check = Instant::now() + Duration::from_secs(15);
+    let mut next_check = Instant::now();
     loop {
         if Instant::now() >= next_check {
             next_check = Instant::now() + Duration::from_secs(15);
             match fetch(node, token) {
                 Ok(dir) if !directory::holds_report(&dir) => break,
                 Ok(dir) => {
+                    forget_departed(&store, &dir);
                     *owner.lock().unwrap_or_else(|err| err.into_inner()) = dir.owner_alias;
                 }
                 Err(err) => log::error!("[wellbeing-server] directory: {err}"),
@@ -183,6 +184,7 @@ fn accept_report(
     let (to_alias, who) = directory::lookup_device(&dir, &target)
         .map(|(device, who)| (device.alias.clone(), who))
         .unwrap_or_else(|| (String::new(), "unknown".to_string()));
+    forget_departed(store, &dir);
     let report = Report {
         from_id,
         from_alias,
@@ -200,6 +202,19 @@ fn accept_report(
         .unwrap_or_else(|err| err.into_inner())
         .upsert(report)
         .map_err(|err| err.to_string())
+}
+
+fn forget_departed(store: &Mutex<Store>, dir: &Directory) {
+    let known = directory::listed_device_ids(dir);
+    match store
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .retain_known(&known)
+    {
+        Ok(0) => {}
+        Ok(removed) => log::info!("[wellbeing-server] dropped {removed} checks for devices no longer listed"),
+        Err(err) => log::error!("[wellbeing-server] could not drop departed devices: {err}"),
+    }
 }
 
 fn http_loop(

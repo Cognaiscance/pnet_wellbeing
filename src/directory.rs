@@ -4,6 +4,7 @@
 //! a device's host list and its app list.
 
 use crate::{CLIENT_ALIAS, SERVER_ALIAS};
+use std::collections::HashSet;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -291,6 +292,20 @@ fn client_app(device: &DeviceRecord) -> Option<&AppRecord> {
         .find(|app| app.alias == CLIENT_ALIAS && app.approved)
 }
 
+/// Device ids this node currently lists: this user's devices and contacts' devices.
+pub fn listed_device_ids(dir: &Directory) -> HashSet<[u8; 16]> {
+    let mut ids = HashSet::new();
+    for device in &dir.own_devices {
+        ids.insert(device.id);
+    }
+    for contact in &dir.contacts {
+        for device in &contact.devices {
+            ids.insert(device.id);
+        }
+    }
+    ids
+}
+
 /// Other own devices, then friends' devices, that have an approved client.
 pub fn probe_targets(dir: &Directory) -> Vec<ProbeTarget> {
     let mut out = Vec::new();
@@ -470,6 +485,10 @@ mod tests {
         let names: Vec<_> = targets.iter().map(|t| t.device_alias.as_str()).collect();
         assert_eq!(names, ["n64", "x1"]);
         assert_eq!(targets[1].who, "chad");
+        let listed = listed_device_ids(&dir);
+        assert!(listed.contains(&[0xA1; 16]));
+        assert!(listed.contains(&[0xD1; 16]));
+        assert!(!listed.contains(&[0xEE; 16]));
         assert!(approved_own_client(&dir, &[0x32; 16]));
         assert!(!approved_own_client(&dir, &[0x41; 16]));
     }

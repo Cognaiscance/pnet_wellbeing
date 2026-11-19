@@ -1,5 +1,6 @@
 //! Latest report for each pair of devices. The file is rewritten on each update.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -63,6 +64,20 @@ impl Store {
             ))
         });
         self.write()
+    }
+
+    /// Drop a stored check when either device is no longer in the node's list.
+    /// A device that left this user, and is not a contact's device, disappears
+    /// from the page. Returns how many rows were removed.
+    pub fn retain_known(&mut self, known: &HashSet<[u8; 16]>) -> io::Result<usize> {
+        let before = self.rows.len();
+        self.rows
+            .retain(|row| known.contains(&row.from_id) && known.contains(&row.to_id));
+        let removed = before - self.rows.len();
+        if removed > 0 {
+            self.write()?;
+        }
+        Ok(removed)
     }
 
     fn write(&self) -> io::Result<()> {
@@ -200,6 +215,39 @@ mod tests {
         assert_eq!(again.rows().len(), 1);
         assert!(again.rows()[0].online);
         assert_eq!(again.rows()[0].delay_ms, 12);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_device_that_left_the_node_is_dropped() {
+        let path = std::env::temp_dir().join(format!(
+            "wellbeing-store-retain-{}-{}.txt",
+            std::process::id(),
+            hex(&[0x22; 4])
+        ));
+        let _ = fs::remove_file(&path);
+        let mut store = Store::open(path.clone()).unwrap();
+        let pair = |from: u8, to: u8, who: &str| Report {
+            from_id: [from; 16],
+            from_alias: "from".into(),
+            to_id: [to; 16],
+            to_alias: "to".into(),
+            who: who.into(),
+            online: true,
+            delay_ms: 1,
+            bytes_per_sec: 1,
+            at_ms: 1,
+            path: "server".into(),
+        };
+        store.upsert(pair(1, 2, "you")).unwrap();
+        store.upsert(pair(1, 9, "you")).unwrap();
+        store.upsert(pair(9, 2, "you")).unwrap();
+        let known = HashSet::from([[1; 16], [2; 16]]);
+        assert_eq!(store.retain_known(&known).unwrap(), 2);
+        assert_eq!(store.rows().len(), 1);
+        assert_eq!(store.rows()[0].to_id, [2; 16]);
+        let again = Store::open(path.clone()).unwrap();
+        assert_eq!(again.rows().len(), 1);
         let _ = fs::remove_file(&path);
     }
 }
